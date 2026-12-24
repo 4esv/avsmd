@@ -857,6 +857,13 @@ pub fn doctor(
         // alive, and the ledger taking its writes. A daemon too old to
         // say answers not ok, and is left at that.
         let answer = daemon_doctor(&sock);
+        if let Err(e) = &answer {
+            found.fail(
+                exit::UNAVAILABLE,
+                format!("avsmd did not say how it is: {e}"),
+                format!("avsm --home {h} doctor  # asks again; if it still fails, restart avsmd"),
+            );
+        }
         if let Ok(crate::protocol::Response { ok: true, text }) = answer {
             let pid = text
                 .lines()
