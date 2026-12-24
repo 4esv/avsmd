@@ -201,7 +201,12 @@ where
     stream
         .write_all(line.as_bytes())
         .and_then(|_| stream.write_all(b"\n"))
-        .and_then(|_| shutdown(stream))
+        // macOS refuses the shutdown once the daemon has answered and closed;
+        // the answer is still there to read.
+        .and_then(|_| match shutdown(stream) {
+            Err(e) if e.kind() == ErrorKind::NotConnected => Ok(()),
+            done => done,
+        })
         .map_err(|e| Exit::new(exit::UNAVAILABLE, format!("cannot talk to avsmd: {e}")))?;
     let mut answer = String::new();
     BufReader::new(stream)
@@ -553,5 +558,31 @@ pub fn answer_from<S: Read + Write>(
     if let Ok(mut out) = serde_json::to_string(&response) {
         out.push('\n');
         let _ = stream.write_all(out.as_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_given_before_the_client_shuts_its_side_is_still_read() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let daemon = std::thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(&server).read_line(&mut line).unwrap();
+            (&server)
+                .write_all(b"{\"ok\":true,\"text\":\"done\"}\n")
+                .unwrap();
+        });
+        let daemon = Mutex::new(Some(daemon));
+        // The daemon has answered and closed before the shutdown is made.
+        let shutdown = |s: &UnixStream| {
+            daemon.lock().unwrap().take().unwrap().join().unwrap();
+            s.shutdown(Shutdown::Write)
+        };
+        let answer = exchange(&client, shutdown, &["status".to_string()]).unwrap();
+        assert!(answer.ok);
+        assert_eq!(answer.text, "done");
     }
 }

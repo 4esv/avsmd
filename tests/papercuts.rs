@@ -701,3 +701,16 @@ fn doctor_on_a_home_that_is_a_file_exits_73_with_only_the_home_message() {
     assert!(out.contains("is not a directory"), "{out}");
     assert!(!out.contains("config.yaml"), "{out}");
 }
+
+#[test]
+fn doctor_fails_when_avsmd_takes_the_connection_and_does_not_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let sock = avsmd::kernel::socket_path(&home);
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    std::thread::spawn(move || listener.incoming().for_each(drop));
+    let (code, out, _) = avsm_out(&home, &["doctor"]);
+    assert_ne!(code, Some(0), "{out}");
+    assert!(out.contains("FAIL  avsmd did not say how it is"), "{out}");
+}
